@@ -5,8 +5,17 @@
 
 A fork of [Carbon](https://github.com/cr0ybot/carbon) — a weather-focused, highly readable-at-a-glance Pebble watchface for the day ahead. This fork defaults to the [DWD](https://www.dwd.de) (Deutscher Wetterdienst) weather source via [Bright Sky](https://brightsky.dev), best for locations in/around Germany, with the free [Open-Meteo](https://open-meteo.com) API (worldwide coverage) still available as an option.
 
-![Screenshot of the color version of the watchface showing weather data](./info/screenshots.emery.png)
-![Screenshot of the monochrome version of the watchface showing weather data](./info/screenshots.flint.png)
+![Pebble Time 2 (emery)](./info/screenshots.emery.png)
+![Pebble Round 2 (gabbro)](./info/screenshots.gabbro.png)
+![Pebble Time (basalt)](./info/screenshots.basalt.png)
+![Pebble 2 (diorite)](./info/screenshots.diorite.png)
+![Pebble 2 Duo (flint)](./info/screenshots.flint.png)
+![Pebble Classic (aplite)](./info/screenshots.aplite.png)
+
+Layered clouds: Pebble Time 2, and Pebble Round 2 in its expanded layout (timezone and AM/PM off).
+
+![Pebble Time 2 with layered clouds](./info/screenshots.layered.emery.png)
+![Pebble Round 2 expanded layout with layered clouds](./info/screenshots.layered-expanded.gabbro.png)
 
 There are several other weather-focused Pebble watchfaces that might look similar, but I found most of those *too* maximal for my needs (forecast for more than 24 hours, too visually busy, etc.). I wanted something focused just on the things that are most relevant to me over the next 24-hour period that I can grok at a glance.
 
@@ -41,6 +50,33 @@ There are several other weather-focused Pebble watchfaces that might look simila
 | ![24h/AM-PM indicator disabled](./info/screenshots.settings-24h-off.emery.png) | ![Timezone indicator disabled](./info/screenshots.settings-timezone-off.emery.png) | ![Battery icon shown in red below 15%](./info/screenshots.settings-battery-low.emery.png) | ![High, mid and low cloud rows](./info/screenshots.settings-layered-clouds.emery.png) |
 
 ---
+
+## Weather errors
+
+When a refresh fails, the cached forecast stays on screen and the city line shows a short status until the next successful refresh:
+
+| Text | Meaning |
+| --- | --- |
+| Allow location | The phone denied location access. Allow it or set a fixed location. |
+| No location fix | Location is on but no position was returned (timeout/unavailable). |
+| Check connection | The forecast request failed to connect or timed out. A denied Internet permission looks the same as an outage here, so it is reported neutrally. |
+| Weather unavailable | The provider answered with an HTTP error or unusable data. |
+| Phone disconnected | The watch lost its phone connection (takes priority). |
+
+City-name lookup failures are not forecast errors; the city is simply left blank. A fixed location skips location errors. The phone sends the code in message key `WEATHER_ERROR` (appended last; existing keys unchanged), and any successful forecast message clears it. Classification lives in `src/pkjs/weather-errors.js`, covered by `npm test`.
+
+## Pebble Round 2 (gabbro)
+
+Pebble Round 2 (260x260) has its own layout instead of the rectangular one; the other five targets are unchanged. All settings apply.
+
+- The 24 hourly columns are 7px wide and centered, so every band and the temperature graph line up hour by hour.
+- Daylight is a smooth arc inset along the upper edge of the circle, with a ray-disc sun at noon and the moon phase at midnight. Cloud, precipitation and event rows sit straight below it, aligned with the 24 hourly columns.
+- Time is centered on the screen. Above it: battery, connection state, condition icon and temperature. City/status and date are inset and end in "…" when too long.
+- The temperature graph fills down to the lower edge of the circle; the lower-circle label shows the window low/high (`L`/`H`).
+- **Expanded layout:** when both the timezone and AM/PM labels are off (`show_timezone` and `show_ampm`), the sides of the clock are free. Columns widen from 7px to 8px (192px instead of 168px) for all layers, so the daylight arc bends further down along the circle (ends at y≈44 instead of 33), the rows and temperature plot move to fit, and the clock block shifts down 8px. Digits keep their size. If the sun or moon would hit the cloud row at an end column it slides inward along the arc. Turning either label on, or changing the setting live, switches back at once. Both layouts are defined in `round_geometry.h`.
+- Geometry is pure integer math in `src/c/ui/round_geometry.h`, checked on the host by `scripts/test-round-geometry.c` (`npm test`). Round layers only redraw on data changes, as on the other targets.
+
+Check it in QEMU with `DEMO=1 pebble build && pebble install --emulator gabbro` (add `DEMO_LAYERED=1` for the cloud rows).
 
 ## Reporting Issues
 
@@ -94,6 +130,12 @@ pebble install --emulator emery --logs
 # Pebble 2 Duo (rectangular, 144×168)
 pebble install --emulator flint --logs
 ```
+
+Tested with Pebble SDK 4.44 and pebble-tool 5.4.0. The `sdkVersion` value `3` in `package.json` is not the installed SDK version.
+
+`pebble build` uses Waf to produce one `.pbw` containing all six targets. Although the CLI has conversion commands, production SDK 4.44 does not ship the CMake configuration or flexible targets needed for `.pbb` bundles. `pebble convert-project --sdk 4.44` reports “No conversion required”.
+
+SDK 4.44 defaults to manifest v2. Carbon requests `Internet` for forecasts (`api.open-meteo.com` and `api.brightsky.dev`). City lookup (`api.bigdatacloud.net`) and phone `Location` are optional: you can disable city names and set a fixed location. Declare new provider hosts in `pebble.usesPermissions` so users can review them at installation.
 
 Note that adding/removing `messageKeys` in package.json will require a `pebble clean` before the next build to avoid stale generated code.
 
