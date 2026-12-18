@@ -58,11 +58,13 @@ TimeLayer *time_layer_create(GRect frame) {
 
 	// City name — top, small font, full width centered
 	GFont city_font = fonts_get_system_font(TL_SMALL_FONT_KEY);
-	tl->city_label = text_layer_create(GRect(0, 0, w, TL_SMALL_H));
+	tl->city_label = text_layer_create(
+	    GRect(TL_TEXT_INSET, 0, w - 2 * TL_TEXT_INSET, TL_SMALL_H));
 	text_layer_set_background_color(tl->city_label, GColorClear);
 	text_layer_set_text_color(tl->city_label, GColorWhite);
 	text_layer_set_font(tl->city_label, city_font);
 	text_layer_set_text_alignment(tl->city_label, GTextAlignmentCenter);
+	text_layer_set_overflow_mode(tl->city_label, TL_LABEL_OVERFLOW);
 	text_layer_set_text(tl->city_label, tl->city_buf);
 	layer_add_child(tl->container, text_layer_get_layer(tl->city_label));
 
@@ -87,7 +89,7 @@ TimeLayer *time_layer_create(GRect frame) {
 	// font padding
 	int tz_ampm_y =
 	    time_y + TL_TIME_PAD + (TL_TIME_H - TL_TIME_PAD - TL_TZ_H) / 2;
-	tl->tz_label = text_layer_create(GRect(2, tz_ampm_y, 32, TL_TZ_H));
+	tl->tz_label = text_layer_create(GRect(TL_SIDE_MARGIN, tz_ampm_y, 32, TL_TZ_H));
 	text_layer_set_background_color(tl->tz_label, GColorClear);
 	text_layer_set_text_color(tl->tz_label, GColorLightGray);
 	text_layer_set_font(tl->tz_label, small_font);
@@ -96,7 +98,8 @@ TimeLayer *time_layer_create(GRect frame) {
 	layer_add_child(tl->container, text_layer_get_layer(tl->tz_label));
 
 	// AM/PM — small font, right side of time row
-	tl->ampm_label = text_layer_create(GRect(w - 34, tz_ampm_y, 32, TL_TZ_H));
+	tl->ampm_label = text_layer_create(
+	    GRect(w - 32 - TL_SIDE_MARGIN, tz_ampm_y, 32, TL_TZ_H));
 	text_layer_set_background_color(tl->ampm_label, GColorClear);
 	text_layer_set_text_color(tl->ampm_label, GColorLightGray);
 	text_layer_set_font(tl->ampm_label, small_font);
@@ -107,11 +110,13 @@ TimeLayer *time_layer_create(GRect frame) {
 	// Date — below time
 	int date_y = time_y + TL_TIME_H;
 	GFont date_font = fonts_get_system_font(TL_SMALL_FONT_KEY);
-	tl->date_label = text_layer_create(GRect(0, date_y, w, TL_SMALL_H));
+	tl->date_label = text_layer_create(
+	    GRect(TL_TEXT_INSET, date_y, w - 2 * TL_TEXT_INSET, TL_SMALL_H));
 	text_layer_set_background_color(tl->date_label, GColorClear);
 	text_layer_set_text_color(tl->date_label, GColorWhite);
 	text_layer_set_font(tl->date_label, date_font);
 	text_layer_set_text_alignment(tl->date_label, GTextAlignmentCenter);
+	text_layer_set_overflow_mode(tl->date_label, TL_LABEL_OVERFLOW);
 	text_layer_set_text(tl->date_label, tl->date_buf);
 	layer_add_child(tl->container, text_layer_get_layer(tl->date_label));
 

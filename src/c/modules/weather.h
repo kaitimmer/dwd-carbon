@@ -33,6 +33,15 @@ typedef enum {
 	WEATHER_CONDITION_UNKNOWN,
 } WeatherCondition;
 
+// Matches WEATHER_ERROR in src/pkjs/weather-errors.js.
+typedef enum {
+	WEATHER_ERROR_NONE = 0,
+	WEATHER_ERROR_LOCATION_DENIED,
+	WEATHER_ERROR_LOCATION_UNAVAILABLE,
+	WEATHER_ERROR_NETWORK,
+	WEATHER_ERROR_PROVIDER,
+} WeatherError;
+
 typedef struct {
 	int16_t current_temp;
 	int16_t high_temp;
@@ -68,3 +77,9 @@ _Static_assert(sizeof(WeatherData) <= PERSIST_DATA_MAX_LENGTH,
  * Converts a WMO weather code (0-99) to a WeatherCondition enum.
  */
 WeatherCondition weather_code_to_condition(uint8_t wmo_code);
+
+/**
+ * Short status text for the city line, or NULL when there is nothing to
+ * report. A lost phone connection takes priority over a phone-side error.
+ */
+const char *weather_status_text(bool phone_connected, uint8_t error);

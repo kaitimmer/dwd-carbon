@@ -49,6 +49,30 @@ static void prv_set_cloud_fill(GContext *ctx, uint8_t code) {
 #endif
 }
 
+// Centre x of hour i's column.
+static int prv_hour_cx(int i, int graph_x, int graph_w) {
+#if GRAPH_ROUND
+	(void)graph_x;
+	(void)graph_w;
+	const RoundLayout *l = round_layout_get();
+	return round_col_x(l, i) + l->col_w / 2;
+#else
+	return graph_x + (long)(i * 2 + 1) * graph_w / (GRAPH_HOURS * 2);
+#endif
+}
+
+// y for a row centred `cy` pixels into the band. The round layout draws in
+// screen coordinates below the daylight arc.
+static int prv_hour_cy(int i, int cy) {
+#if GRAPH_ROUND
+	(void)i;
+	return round_layout_get()->cloud_y + cy;
+#else
+	(void)i;
+	return cy;
+#endif
+}
+
 // Draw one row of clouds. Later hours first so sooner clouds overlap them.
 static void prv_draw_row(GContext *ctx, CloudLayer *cl, const uint8_t *cover,
                          int graph_x, int graph_w, int cy, int r_large) {
@@ -56,12 +80,13 @@ static void prv_draw_row(GContext *ctx, CloudLayer *cl, const uint8_t *cover,
 		if (cover[i] < CLEAR_THRESHOLD)
 			continue;
 		prv_set_cloud_fill(ctx, cl->hourly_code[i]);
-		int cx = graph_x + (long)(i * 2 + 1) * graph_w / (GRAPH_HOURS * 2);
+		int cx = prv_hour_cx(i, graph_x, graph_w);
+		int y = prv_hour_cy(i, cy);
 		if (cover[i] < 50) {
 			// Light cover: a plain dot; a 1px-radius cloud renders as a "+".
-			graphics_fill_rect(ctx, GRect(cx - 1, cy - 1, 3, 3), 0, GCornerNone);
+			graphics_fill_rect(ctx, GRect(cx - 1, y - 1, 3, 3), 0, GCornerNone);
 		} else {
-			prv_draw_cloud(ctx, cx, cy, r_large);
+			prv_draw_cloud(ctx, cx, y, r_large);
 		}
 	}
 }
@@ -69,15 +94,23 @@ static void prv_draw_row(GContext *ctx, CloudLayer *cl, const uint8_t *cover,
 static void prv_update_proc(Layer *layer, GContext *ctx) {
 	CloudLayer *cl = *(CloudLayer **)layer_get_data(layer);
 	GRect bounds = layer_get_bounds(layer);
+#if GRAPH_ROUND
+	int graph_x = round_graph_x(round_layout_get());
+	int graph_w = round_graph_w(round_layout_get());
+	int band_h = round_layout_get()->cloud_h;
+	(void)bounds;
+#else
 	int graph_x = GRAPH_OFFSET_X;
 	int graph_w = bounds.size.w - graph_x;
-	int cy = bounds.size.h / 2;
+	int band_h = bounds.size.h;
+#endif
+	int cy = band_h / 2;
 
 	graphics_context_set_antialiased(ctx, false);
 
 	if (cl->has_layers) {
 		// High/mid/low rows stacked top to bottom; rows touch at most 1px.
-		int pitch = (bounds.size.h - 1) / 3;
+		int pitch = (band_h - 1) / 3;
 		int r_large = pitch / 2;
 		int cy_high = r_large;
 		prv_draw_row(ctx, cl, cl->cover_high, graph_x, graph_w, cy_high, r_large);
@@ -95,7 +128,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 		prv_set_cloud_fill(ctx, cl->hourly_code[i]);
 
 		// Draw later hours first so sooner clouds overlap them.
-		int cx = graph_x + (long)(i * 2 + 1) * graph_w / (GRAPH_HOURS * 2);
+		int cx = prv_hour_cx(i, graph_x, graph_w);
 		int r;
 		if (cl->cover[i] < 40) {
 			r = 2;
@@ -104,7 +137,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 		} else {
 			r = 4;
 		}
-		prv_draw_cloud(ctx, cx, cy, r);
+		prv_draw_cloud(ctx, cx, prv_hour_cy(i, cy), r);
 	}
 }
 

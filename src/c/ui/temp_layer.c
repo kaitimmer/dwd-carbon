@@ -23,6 +23,144 @@ struct TempLayer {
 	bool celsius;
 };
 
+#if defined(PBL_COLOR)
+// Comfort-band colors (see the pass description in prv_update_proc).
+#define TEMP_TO_F(t) (tl->celsius ? ((t) * 9 / 5 + 32) : (t))
+#define DARK_TEMP_COLOR(tf)                                                    \
+	((tf) <= 10   ? GColorPurple                                               \
+	 : (tf) <= 32 ? GColorImperialPurple                                       \
+	 : (tf) <= 45 ? GColorTiffanyBlue                                          \
+	 : (tf) <= 59 ? GColorCadetBlue                                            \
+	 : (tf) <= 76 ? GColorKellyGreen                                           \
+	 : (tf) <= 84 ? GColorBrass                                                \
+	 : (tf) <= 96 ? GColorWindsorTan                                           \
+	              : GColorDarkCandyAppleRed)
+#define LIGHT_TEMP_COLOR(tf)                                                   \
+	((tf) <= 10   ? GColorShockingPink                                         \
+	 : (tf) <= 32 ? GColorLavenderIndigo                                       \
+	 : (tf) <= 45 ? GColorCyan                                                 \
+	 : (tf) <= 59 ? GColorMediumAquamarine                                     \
+	 : (tf) <= 76 ? GColorSpringBud                                            \
+	 : (tf) <= 84 ? GColorIcterine                                             \
+	 : (tf) <= 96 ? GColorChromeYellow                                         \
+	              : GColorRed)
+
+#endif
+
+#if GRAPH_ROUND
+// Round layout: the plot box shares the hourly columns of the bands above. The
+// colored fill continues below it to the lower edge of the circle, where the
+// window min/max label sits.
+static void prv_update_proc_round(Layer *layer, GContext *ctx) {
+	TempLayer *tl = *(TempLayer **)layer_get_data(layer);
+	const RoundLayout *layout = round_layout_get();
+	// The layer starts at ROUND_TEMP_FRAME_Y; drawing is in layer coordinates.
+	int oy = layer_get_frame(layer).origin.y;
+	int count = (int)tl->hours_remaining;
+	if (count > GRAPH_HOURS)
+		count = GRAPH_HOURS;
+
+	int16_t pts[25], apt[25];
+	pts[0] = tl->current;
+	apt[0] = tl->apparent_hourly[0];
+	for (int i = 0; i < GRAPH_HOURS; i++) {
+		pts[i + 1] = tl->hourly[i];
+		apt[i + 1] = tl->apparent_hourly[i];
+	}
+
+	// Plot scale covers both lines over visible samples only (0..count);
+	// padded slots of a partial forecast must not stretch it. The label shows
+	// the actual-temp window.
+	int16_t t_min = pts[0] < apt[0] ? pts[0] : apt[0];
+	int16_t t_max = pts[0] > apt[0] ? pts[0] : apt[0];
+	int16_t win_min = pts[0], win_max = pts[0];
+	for (int i = 1; i <= count; i++) {
+		if (pts[i] < t_min)
+			t_min = pts[i];
+		if (pts[i] > t_max)
+			t_max = pts[i];
+		if (apt[i] < t_min)
+			t_min = apt[i];
+		if (apt[i] > t_max)
+			t_max = apt[i];
+		if (pts[i] < win_min)
+			win_min = pts[i];
+		if (pts[i] > win_max)
+			win_max = pts[i];
+	}
+	int t_range = t_max - t_min;
+	if (t_range < 1)
+		t_range = 1;
+
+	int graph_h = layout->temp_bottom - layout->temp_top;
+	int spx[25], spy[25], apy[25];
+	for (int i = 0; i < 25; i++) {
+		spx[i] = round_col_x(layout, 0) + i * layout->col_w;
+		spy[i] = layout->temp_top - oy + graph_h -
+		         ((pts[i] - t_min) * graph_h / t_range);
+		apy[i] = layout->temp_top - oy + graph_h -
+		         ((apt[i] - t_min) * graph_h / t_range);
+	}
+
+	// Pass 1: dark fill from the line to the circle edge.
+	for (int i = 1; i <= count && i < 25; i++) {
+		int avg = ((int)pts[i - 1] + (int)pts[i]) / 2;
+		graphics_context_set_fill_color(ctx, DARK_TEMP_COLOR(TEMP_TO_F(avg)));
+		int dx = spx[i] - spx[i - 1], dy = spy[i] - spy[i - 1];
+		int steps = (abs(dx) > abs(dy)) ? abs(dx) : abs(dy);
+		if (steps == 0)
+			steps = 1;
+		for (int s = 0; s <= steps; s++) {
+			int x = spx[i - 1] + dx * s / steps;
+			int y = spy[i - 1] + dy * s / steps;
+			int h = round_bottom_y(x, ROUND_BOTTOM_INSET) - oy - y + 1;
+			if (h > 0)
+				graphics_fill_rect(ctx, GRect(x, y, 1, h), 0, GCornerNone);
+		}
+	}
+
+	// Pass 2: light actual-temp line; pass 3: white apparent-temp line.
+	graphics_context_set_stroke_width(ctx, 1);
+	for (int i = 1; i <= count && i < 25; i++) {
+		int avg = ((int)pts[i - 1] + (int)pts[i]) / 2;
+		graphics_context_set_stroke_color(ctx,
+		                                  LIGHT_TEMP_COLOR(TEMP_TO_F(avg)));
+		graphics_draw_line(ctx, GPoint(spx[i - 1], spy[i - 1]),
+		                   GPoint(spx[i], spy[i]));
+	}
+	graphics_context_set_stroke_color(ctx, GColorWhite);
+	for (int i = 1; i <= count && i < 25; i++) {
+		graphics_draw_line(ctx, GPoint(spx[i - 1], apy[i - 1]),
+		                   GPoint(spx[i], apy[i]));
+	}
+
+	// Noon/midnight ticks on the circle edge, black over the fill.
+	int offsets[2] = {(12 - (int)tl->current_hour + 24) % 24,
+	                  (24 - (int)tl->current_hour) % 24};
+	graphics_context_set_stroke_color(ctx, GColorBlack);
+	for (int i = 0; i < 2; i++) {
+		if (offsets[i] == 0 || offsets[i] >= count)
+			continue;
+		int x = round_col_x(layout, 0) + offsets[i] * layout->col_w;
+		int y = round_bottom_y(x, ROUND_BOTTOM_INSET) - oy;
+		graphics_draw_line(ctx, GPoint(x, y - 4), GPoint(x, y));
+	}
+
+	if (count > 0) {
+		static char range_buf[24];
+		snprintf(range_buf, sizeof(range_buf), "L %d  H %d", (int)win_min,
+		         (int)win_max);
+		graphics_context_set_text_color(ctx, GColorWhite);
+		graphics_draw_text(ctx, range_buf,
+		                   fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+		                   GRect(ROUND_R - 60, 226 - oy, 120, 20),
+		                   GTextOverflowModeTrailingEllipsis,
+		                   GTextAlignmentCenter, NULL);
+	}
+}
+#endif
+
+#if !GRAPH_ROUND
 static void prv_update_proc(Layer *layer, GContext *ctx) {
 	TempLayer *tl = *(TempLayer **)layer_get_data(layer);
 	GRect bounds = layer_get_bounds(layer);
@@ -140,26 +278,6 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 //
 // Thresholds (°F): <=10 pink  <=32 purple <=45 cyan   <=59 teal
 //                  <=76 green <=84 yellow <=96 orange >96 red
-#define TEMP_TO_F(t) (tl->celsius ? ((t) * 9 / 5 + 32) : (t))
-#define DARK_TEMP_COLOR(tf)                                                    \
-	((tf) <= 10   ? GColorPurple                                               \
-	 : (tf) <= 32 ? GColorImperialPurple                                       \
-	 : (tf) <= 45 ? GColorTiffanyBlue                                          \
-	 : (tf) <= 59 ? GColorCadetBlue                                            \
-	 : (tf) <= 76 ? GColorKellyGreen                                           \
-	 : (tf) <= 84 ? GColorBrass                                                \
-	 : (tf) <= 96 ? GColorWindsorTan                                           \
-	              : GColorDarkCandyAppleRed)
-#define LIGHT_TEMP_COLOR(tf)                                                   \
-	((tf) <= 10   ? GColorShockingPink                                         \
-	 : (tf) <= 32 ? GColorLavenderIndigo                                       \
-	 : (tf) <= 45 ? GColorCyan                                                 \
-	 : (tf) <= 59 ? GColorMediumAquamarine                                     \
-	 : (tf) <= 76 ? GColorSpringBud                                            \
-	 : (tf) <= 84 ? GColorIcterine                                             \
-	 : (tf) <= 96 ? GColorChromeYellow                                         \
-	              : GColorRed)
-
 	// Pass 1: dark fills
 	for (int i = 1; i <= (int)tl->hours_remaining && i < 25; i++) {
 		int avg = ((int)pts[i - 1] + (int)pts[i]) / 2;
@@ -197,9 +315,6 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 		                   GPoint(apx[i], apy[i]));
 	}
 
-#undef DARK_TEMP_COLOR
-#undef LIGHT_TEMP_COLOR
-#undef TEMP_TO_F
 #else
 	// B&W: white actual-temp line + dotted apparent-temp line.
 	graphics_context_set_stroke_width(ctx, 1);
@@ -242,6 +357,8 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 	}
 }
 
+#endif // !GRAPH_ROUND
+
 TempLayer *temp_layer_create(GRect frame) {
 	TempLayer *tl = malloc(sizeof(TempLayer));
 	if (!tl)
@@ -255,7 +372,11 @@ TempLayer *temp_layer_create(GRect frame) {
 
 	tl->layer = layer_create_with_data(frame, sizeof(TempLayer *));
 	*(TempLayer **)layer_get_data(tl->layer) = tl;
+#if GRAPH_ROUND
+	layer_set_update_proc(tl->layer, prv_update_proc_round);
+#else
 	layer_set_update_proc(tl->layer, prv_update_proc);
+#endif
 	return tl;
 }
 

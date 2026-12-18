@@ -25,6 +25,12 @@ struct DaylightLayer {
 // Dots are drawn at center-2, center, center+2 (centered on the approx hour).
 #define DITHER_REACH 4
 
+#if GRAPH_ROUND
+#define NOON_MARKER SUN_MARKER
+#else
+#define NOON_MARKER 4
+#endif
+
 // Calculate the current moon phase (0=new, 1=wax crescent, 2=first quarter,
 // 3=wax gibbous, 4=full, 5=wan gibbous, 6=last quarter, 7=wan crescent).
 // Integer-only adaptation of the classic algorithm, scaled x10000 and
@@ -58,21 +64,81 @@ static int prv_moon_phase(void) {
 //       waxing  1→dx>=+2  2→dx>=+1  3→dx>=-1
 //       waning  5→dx<=+1  6→dx<=-1  7→dx<=-2
 // When col==0 also draws the marker peeking from the right edge (wrap).
-// Draw a dithered fade centered at x to indicate an approximate endpoint.
-// Three white pixels at offsets -2, 0, +2 create the sparse `——∙∙∙` look.
-static void prv_draw_dither_end(GContext *ctx, int x, int line_y) {
-	graphics_context_set_stroke_color(ctx, GColorWhite);
-	graphics_context_set_stroke_width(ctx, 1);
-	graphics_draw_pixel(ctx, GPoint(x - 2, line_y));
-	graphics_draw_pixel(ctx, GPoint(x, line_y));
-	graphics_draw_pixel(ctx, GPoint(x + 2, line_y));
+// Row y of the daylight line at pixel x. Rectangular layouts use one fixed
+// row; the round layout follows the inset circle pixel by pixel.
+static int prv_line_y(int x, int rect_y) {
+#if GRAPH_ROUND
+	(void)rect_y;
+	return round_arc_y(round_layout_get(), x);
+#else
+	(void)x;
+	return rect_y;
+#endif
 }
 
+static void prv_hline(GContext *ctx, int x0, int x1, int rect_y) {
+#if GRAPH_ROUND
+	// 2px thick curve: bridge each x to the previous one so it never breaks.
+	const RoundLayout *l = round_layout_get();
+	int prev = round_arc_y(l, x0);
+	for (int x = x0; x <= x1; x++) {
+		int y = round_arc_y(l, x);
+		int lo = y < prev ? y : prev;
+		int hi = y > prev ? y : prev;
+		graphics_draw_line(ctx, GPoint(x, lo), GPoint(x, hi + 1));
+		prev = y;
+	}
+#else
+	graphics_draw_line(ctx, GPoint(x0, rect_y), GPoint(x1, rect_y));
+#endif
+}
+
+// Short vertical tick marking a sunrise/sunset boundary.
+static void prv_tick(GContext *ctx, int x, int rect_y) {
+	int y = prv_line_y(x, rect_y);
+	graphics_draw_line(ctx, GPoint(x, y - 2), GPoint(x, y + 2));
+}
+
+// Draw a dithered fade centered at x to indicate an approximate endpoint.
+// Three white pixels at offsets -2, 0, +2 create the sparse `——∙∙∙` look.
+static void prv_draw_dither_end(GContext *ctx, int x, int rect_y) {
+	int line_y = prv_line_y(x, rect_y);
+	graphics_context_set_stroke_color(ctx, GColorWhite);
+	graphics_context_set_stroke_width(ctx, 1);
+	graphics_draw_pixel(ctx, GPoint(x - 2, prv_line_y(x - 2, rect_y)));
+	graphics_draw_pixel(ctx, GPoint(x, line_y));
+	graphics_draw_pixel(ctx, GPoint(x + 2, prv_line_y(x + 2, rect_y)));
+}
+
+#if GRAPH_ROUND
+#define SUN_MARKER 8 // noon marker: full disc with rays
+
+// Eight rays around a sun disc of radius 3, from 5px to 6px out.
+static void prv_draw_sun_rays(GContext *ctx, GPoint c) {
+	static const int8_t s_ray[8][2] = {{1, 0}, {0, 1},  {-1, 0}, {0, -1},
+	                                   {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+	graphics_context_set_stroke_color(ctx, GColorWhite);
+	graphics_context_set_stroke_width(ctx, 1);
+	for (int i = 0; i < 8; i++) {
+		int dx = s_ray[i][0], dy = s_ray[i][1];
+		int d0 = i < 4 ? 5 : 4, d1 = i < 4 ? 6 : 5;
+		graphics_draw_line(ctx, GPoint(c.x + dx * d0, c.y + dy * d0),
+		                   GPoint(c.x + dx * d1, c.y + dy * d1));
+	}
+}
+#endif
+
 static void prv_draw_col_marker(GContext *ctx, int col, int phase, int graph_x,
-                                int bar_w, int line_y, int layer_w) {
+                                int bar_w, int line_y, int layer_w,
+                                int wrap_y) {
 	// Lit-side threshold indexed by phase (0 and 4 are special-cased below)
 	static const int s_thr[8] = {0, 2, 1, -1, 0, 1, -1, -2};
 	const int r = 3;
+#if GRAPH_ROUND
+	bool sun = phase == SUN_MARKER;
+	if (sun)
+		phase = 4;
+#endif
 	int xs[2], n = 1;
 	xs[0] = graph_x + col * bar_w;
 	if (col == 0) {
@@ -80,8 +146,23 @@ static void prv_draw_col_marker(GContext *ctx, int col, int phase, int graph_x,
 		n = 2;
 	}
 	for (int i = 0; i < n; i++) {
-		GPoint pt = GPoint(xs[i], line_y);
+		GPoint pt = GPoint(xs[i], i == 0 ? line_y : wrap_y);
+#if GRAPH_ROUND
+		// Sit at the column's arc height, nudged inward where the symbol
+		// would leave the round display.
+		int mx, my;
+		round_marker_pos(round_layout_get(), xs[i], &mx, &my);
+		pt.x = mx;
+		pt.y = my;
+#endif
 
+#if GRAPH_ROUND
+		// Black halo cuts the arc so the symbol stands clear of it.
+		graphics_context_set_fill_color(ctx, GColorBlack);
+		graphics_fill_circle(ctx, pt, r + 2);
+		if (sun)
+			prv_draw_sun_rays(ctx, pt);
+#endif
 		// Base: black fill + white outline
 		graphics_context_set_fill_color(ctx, GColorBlack);
 		graphics_fill_circle(ctx, pt, r);
@@ -131,20 +212,35 @@ static void prv_draw_col_marker(GContext *ctx, int col, int phase, int graph_x,
 static void prv_update_proc(Layer *layer, GContext *ctx) {
 	DaylightLayer *dl = *(DaylightLayer **)layer_get_data(layer);
 	GRect bounds = layer_get_bounds(layer);
+#if GRAPH_ROUND
+	const RoundLayout *layout = round_layout_get();
+	int graph_x = round_graph_x(layout);
+	int graph_w = round_graph_w(layout);
+	int bar_w = layout->col_w;
+	int x_end = graph_x + graph_w;
+	int line_y = 0; // unused: see prv_line_y
+	(void)bounds;
+	int marker_wrap_y = prv_line_y(x_end - 1, 0);
+#else
 	int graph_x = GRAPH_OFFSET_X;
 	int graph_w = bounds.size.w - graph_x;
 	int bar_w = graph_w / GRAPH_HOURS;
 	int lh = bounds.size.h;
 	int line_y = lh / 2;
+	int x_end = bounds.size.w;
+	int marker_wrap_y = line_y;
+#endif
 
-	// Markers drawn first; label column filled black after to clip any bleed
 	int noon_off = (12 - (int)dl->current_hour + 24) % 24;
 	int midn_off = (24 - (int)dl->current_hour) % 24;
 	int moon_phase = prv_moon_phase();
-	prv_draw_col_marker(ctx, noon_off, 4, graph_x, bar_w, line_y,
-	                    bounds.size.w);
-	prv_draw_col_marker(ctx, midn_off, moon_phase, graph_x, bar_w, line_y,
-	                    bounds.size.w);
+
+#if GRAPH_ROUND
+	// Faint dotted track: the part of the arc outside daylight.
+	graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGray, GColorWhite));
+	for (int x = graph_x; x < x_end; x += 4)
+		graphics_draw_pixel(ctx, GPoint(x, round_arc_y(layout, x)));
+#endif
 
 	// Daylight line
 	graphics_context_set_stroke_color(ctx, GColorWhite);
@@ -155,7 +251,6 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 
 	int x_rise = graph_x + rise_off * bar_w;
 	int x_set = graph_x + set_off * bar_w;
-	int x_end = bounds.size.w;
 
 	// Solid-line endpoints, pulled inward when the end is approximate.
 	int x_rise_solid = dl->sunrise_approx ? x_rise + DITHER_REACH : x_rise;
@@ -163,41 +258,40 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 
 	if (rise_off < set_off) {
 		if (x_rise_solid < x_set_solid) {
-			graphics_draw_line(ctx, GPoint(x_rise_solid, line_y),
-			                   GPoint(x_set_solid, line_y));
+			prv_hline(ctx, x_rise_solid, x_set_solid, line_y);
 		}
 		if (dl->sunrise_approx) {
 			prv_draw_dither_end(ctx, x_rise, line_y);
 		} else {
-			graphics_draw_line(ctx, GPoint(x_rise, line_y - 2),
-			                   GPoint(x_rise, line_y + 2));
+			prv_tick(ctx, x_rise, line_y);
 		}
 		if (dl->sunset_approx) {
 			prv_draw_dither_end(ctx, x_set, line_y);
 		} else {
-			graphics_draw_line(ctx, GPoint(x_set, line_y - 2),
-			                   GPoint(x_set, line_y + 2));
+			prv_tick(ctx, x_set, line_y);
 		}
 	} else if (rise_off > set_off) {
 		if (set_off > 0) {
-			graphics_draw_line(ctx, GPoint(graph_x, line_y),
-			                   GPoint(x_set_solid, line_y));
+			prv_hline(ctx, graph_x, x_set_solid, line_y);
 			if (dl->sunset_approx) {
 				prv_draw_dither_end(ctx, x_set, line_y);
 			} else {
-				graphics_draw_line(ctx, GPoint(x_set, line_y - 2),
-				                   GPoint(x_set, line_y + 2));
+				prv_tick(ctx, x_set, line_y);
 			}
 		}
-		graphics_draw_line(ctx, GPoint(x_rise_solid, line_y),
-		                   GPoint(x_end, line_y));
+		prv_hline(ctx, x_rise_solid, x_end, line_y);
 		if (dl->sunrise_approx) {
 			prv_draw_dither_end(ctx, x_rise, line_y);
 		} else {
-			graphics_draw_line(ctx, GPoint(x_rise, line_y - 2),
-			                   GPoint(x_rise, line_y + 2));
+			prv_tick(ctx, x_rise, line_y);
 		}
 	}
+	// Markers go last, over the lines (on round they also carry a black
+	// halo). The label column is filled black afterwards to clip any bleed.
+	prv_draw_col_marker(ctx, noon_off, NOON_MARKER, graph_x, bar_w, line_y,
+	                    x_end, marker_wrap_y);
+	prv_draw_col_marker(ctx, midn_off, moon_phase, graph_x, bar_w, line_y,
+	                    x_end, marker_wrap_y);
 }
 
 DaylightLayer *daylight_layer_create(GRect frame) {

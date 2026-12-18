@@ -419,7 +419,7 @@ function buildPayloadFields(hourly, current, tempUnit, lat, lon, omHourly) {
 
 	for (var i = 0; i < count; i++) {
 		var h = hourly[i] || {};
-		var tempC = typeof h.temperature === 'number' ? h.temperature : current.temperature;
+		var tempC = typeof h.temperature === 'number' ? h.temperature : NaN;
 		var tempDisplay = toDisplayTemp(tempC, tempUnit);
 		tempHourly.push(tempDisplay);
 		// Bright Sky has no apparent-temperature field; fall back to actual temp.

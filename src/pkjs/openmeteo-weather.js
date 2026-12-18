@@ -11,6 +11,7 @@
  * @link      https://github.com/kaitimmer/dwd-carbon
  */
 
+var weatherErrors = require('./weather-errors');
 var {
 	WEATHER_BASE_URL,
 	FORECAST_HOURS,
@@ -104,7 +105,18 @@ function fetchOpenMeteoWeather(lat, lon, tempUnit, retryXhrFn, callback) {
 		retry: 'wx_retry',
 	}, function validateWeatherResponse(responseText) {
 		var parsed = JSON.parse(responseText);
-		if (!parsed || !parsed.current || !parsed.hourly) {
+		if (!parsed || !parsed.current || !parsed.hourly ||
+			!weatherErrors.hasUsableForecast(parsed.current.temperature_2m,
+				parsed.hourly.temperature_2m) ||
+			!weatherErrors.hasValidOptionalSeries({
+				precip_prob: parsed.hourly.precipitation_probability,
+				apparent_temp_hourly: parsed.hourly.apparent_temperature,
+				cloud_cover: parsed.hourly.cloud_cover,
+				cloud_cover_low: parsed.hourly.cloud_cover_low,
+				cloud_cover_mid: parsed.hourly.cloud_cover_mid,
+				cloud_cover_high: parsed.hourly.cloud_cover_high,
+				hourly_weather_code: parsed.hourly.weather_code,
+			})) {
 			return 'invalid weather payload';
 		}
 		return parsed;

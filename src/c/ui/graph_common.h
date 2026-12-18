@@ -11,6 +11,14 @@
 #include <pebble.h>
 #include <stdlib.h>
 
+#if defined(PBL_PLATFORM_GABBRO)
+// Pebble Round 2: dedicated circular layout, see round_geometry.h.
+#define GRAPH_ROUND 1
+#include "round_layout.h"
+#else
+#define GRAPH_ROUND 0
+#endif
+
 // Horizontal pixel offset shared by all graph layers (daylight, cloud,
 // precip, temp). The left column is reserved for icons / labels.
 // Wider on emery to accommodate larger fonts and icons.

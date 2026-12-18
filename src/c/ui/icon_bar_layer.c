@@ -80,6 +80,80 @@ static const char *prv_condition_icon(WeatherCondition cond, bool is_day) {
 	}
 }
 
+#if GRAPH_ROUND
+// Round layout: one centered row of battery, connection, condition and current
+// temperature. The layer frame is the row itself (ROUND_ICON_ROW_*).
+#define ROUND_SLOT_BATTERY_W 24
+#define ROUND_SLOT_CONN_W 16
+#define ROUND_SLOT_ICON_W 22
+#define ROUND_SLOT_TEMP_W 38
+#define ROUND_SLOT_GAP 4
+
+static void prv_update_proc_round(Layer *layer, GContext *ctx) {
+	IconBarLayer *sl = *(IconBarLayer **)layer_get_data(layer);
+	const int icon_small_h = 10;
+	const int icon_weather_h = 18;
+	int x = (ROUND_SIZE - (ROUND_SLOT_BATTERY_W + ROUND_SLOT_CONN_W +
+	                       ROUND_SLOT_ICON_W + ROUND_SLOT_TEMP_W +
+	                       3 * ROUND_SLOT_GAP)) /
+	        2;
+
+	// Battery — red when critically low.
+	bool battery_low = sl->battery_percent < 15 && !sl->battery_charging;
+	graphics_context_set_text_color(ctx,
+	                                battery_low ? GColorRed : GColorWhite);
+	if (sl->battery_display == BATTERY_DISPLAY_PERCENT) {
+		char pct_buf[5];
+		snprintf(pct_buf, sizeof(pct_buf), "%d", sl->battery_percent);
+		graphics_draw_text(ctx, pct_buf,
+		                   fonts_get_system_font(FONT_KEY_GOTHIC_14),
+		                   GRect(x, 0, ROUND_SLOT_BATTERY_W, 16),
+		                   GTextOverflowModeTrailingEllipsis,
+		                   GTextAlignmentCenter, NULL);
+	} else {
+		graphics_draw_text(
+		    ctx, prv_battery_icon(sl->battery_percent, sl->battery_charging),
+		    sl->icon_font_small,
+		    GRect(x, 3, ROUND_SLOT_BATTERY_W, icon_small_h),
+		    GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+	}
+	x += ROUND_SLOT_BATTERY_W + ROUND_SLOT_GAP;
+	graphics_context_set_text_color(ctx, GColorWhite);
+
+	// Connection status: same priority as the rectangular layouts.
+	const char *conn_icon = NULL;
+	if (!sl->bt_connected)
+		conn_icon = ICON_BLUETOOTH__OFF;
+	else if (sl->app_pending)
+		conn_icon = ICON_PENDING;
+	else if (sl->weather_disconnected)
+		conn_icon = ICON_CONNECTION_SIGNAL__OFF;
+	if (conn_icon) {
+		graphics_draw_text(ctx, conn_icon, sl->icon_font_small,
+		                   GRect(x, 3, ROUND_SLOT_CONN_W, icon_small_h),
+		                   GTextOverflowModeTrailingEllipsis,
+		                   GTextAlignmentCenter, NULL);
+	}
+	x += ROUND_SLOT_CONN_W + ROUND_SLOT_GAP;
+
+	if (sl->condition != WEATHER_CONDITION_UNKNOWN) {
+		graphics_draw_text(
+		    ctx, prv_condition_icon(sl->condition, sl->is_day),
+		    sl->icon_font_weather,
+		    GRect(x, 0, ROUND_SLOT_ICON_W, icon_weather_h),
+		    GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+		x += ROUND_SLOT_ICON_W + ROUND_SLOT_GAP;
+
+		char temp_buf[8];
+		snprintf(temp_buf, sizeof(temp_buf), "%d", (int)sl->current_temp);
+		graphics_draw_text(ctx, temp_buf,
+		                   fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+		                   GRect(x, -3, ROUND_SLOT_TEMP_W, 22),
+		                   GTextOverflowModeTrailingEllipsis,
+		                   GTextAlignmentLeft, NULL);
+	}
+}
+#else
 static void prv_update_proc(Layer *layer, GContext *ctx) {
 	IconBarLayer *sl = *(IconBarLayer **)layer_get_data(layer);
 	GRect bounds = layer_get_bounds(layer);
@@ -191,6 +265,8 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 	}
 }
 
+#endif // GRAPH_ROUND
+
 IconBarLayer *icon_bar_layer_create(GRect frame) {
 	IconBarLayer *sl = malloc(sizeof(IconBarLayer));
 	if (!sl)
@@ -226,7 +302,11 @@ IconBarLayer *icon_bar_layer_create(GRect frame) {
 
 	sl->layer = layer_create_with_data(frame, sizeof(IconBarLayer *));
 	*(IconBarLayer **)layer_get_data(sl->layer) = sl;
+#if GRAPH_ROUND
+	layer_set_update_proc(sl->layer, prv_update_proc_round);
+#else
 	layer_set_update_proc(sl->layer, prv_update_proc);
+#endif
 	return sl;
 }
 

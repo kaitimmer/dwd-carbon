@@ -31,6 +31,17 @@
 #define TL_TIME_H 40
 #define TL_TIME_PAD 4
 #endif
+// Round layout: the city and date lines sit where the circle narrows, so they
+// are inset and truncated with an ellipsis; TZ/AM-PM labels get a wider margin.
+#if defined(PBL_PLATFORM_GABBRO)
+#define TL_TEXT_INSET 44
+#define TL_SIDE_MARGIN 12
+#define TL_LABEL_OVERFLOW GTextOverflowModeTrailingEllipsis
+#else
+#define TL_TEXT_INSET 0
+#define TL_SIDE_MARGIN 2
+#define TL_LABEL_OVERFLOW GTextOverflowModeWordWrap // text layer default
+#endif
 // Height of the TZ / AM-PM labels (GOTHIC_14, constant across platforms)
 #define TL_TZ_H 18
 // Total visible block height used by main.c to size the layer frame.
