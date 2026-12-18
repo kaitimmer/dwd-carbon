@@ -63,9 +63,16 @@ static uint8_t prv_precip_category(uint8_t code) {
 static void prv_update_proc(Layer *layer, GContext *ctx) {
 	PrecipLayer *pl = *(PrecipLayer **)layer_get_data(layer);
 	GRect bounds = layer_get_bounds(layer);
+#if GRAPH_ROUND
+	int graph_x = round_graph_x(round_layout_get());
+	int graph_w = round_graph_w(round_layout_get());
+	int layer_h = round_layout_get()->precip_h;
+	(void)bounds;
+#else
 	int graph_x = GRAPH_OFFSET_X;
 	int graph_w = bounds.size.w - graph_x;
 	int layer_h = bounds.size.h;
+#endif
 
 	// Precipitation bars — proportional x so bars fill to the right edge
 	// Color platforms use WMO-category colors:
@@ -80,6 +87,11 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 	for (int i = 0; i < GRAPH_HOURS; i++) {
 		int x0 = graph_x + (long)i * graph_w / GRAPH_HOURS;
 		int x1 = graph_x + (long)(i + 1) * graph_w / GRAPH_HOURS;
+#if GRAPH_ROUND
+		int top = round_layout_get()->precip_y;
+#else
+		int top = 0;
+#endif
 		int bar_w = x1 - x0 - 1;
 		if (bar_w < 1)
 			bar_w = 1;
@@ -125,7 +137,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 #else
 		graphics_context_set_fill_color(ctx, GColorWhite);
 #endif
-		graphics_fill_rect(ctx, GRect(x0, 0, bar_w, bar_h), 0, GCornerNone);
+		graphics_fill_rect(ctx, GRect(x0, top, bar_w, bar_h), 0, GCornerNone);
 	}
 }
 

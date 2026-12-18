@@ -107,3 +107,20 @@ WeatherCondition weather_code_to_condition(uint8_t wmo_code) {
     return WEATHER_CONDITION_STORM_SEVERE; // severe + hail
   return WEATHER_CONDITION_UNKNOWN;
 }
+
+const char *weather_status_text(bool phone_connected, uint8_t error) {
+	if (!phone_connected)
+		return "Phone disconnected";
+	switch (error) {
+	case WEATHER_ERROR_LOCATION_DENIED:
+		return "Allow location";
+	case WEATHER_ERROR_LOCATION_UNAVAILABLE:
+		return "No location fix";
+	case WEATHER_ERROR_NETWORK:
+		return "Check connection";
+	case WEATHER_ERROR_PROVIDER:
+		return "Weather unavailable";
+	default:
+		return NULL;
+	}
+}

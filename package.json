@@ -5,7 +5,7 @@
     "name": "Kai Timmer",
     "url": "https://github.com/kaitimmer/dwd-carbon"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "keywords": [
     "pebble-app"
   ],
@@ -20,7 +20,8 @@
       "basalt",
       "diorite",
       "emery",
-      "flint"
+      "flint",
+      "gabbro"
     ],
     "watchapp": {
       "watchface": true
@@ -28,6 +29,31 @@
     "capabilities": [
       "location",
       "configurable"
+    ],
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "api.open-meteo.com",
+            "api.brightsky.dev"
+          ]
+        },
+        "reason": "To fetch weather forecasts"
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": ["api.bigdatacloud.net"]
+        },
+        "reason": "To look up the city name when enabled",
+        "required": false
+      },
+      {
+        "name": "Location",
+        "reason": "To show local weather unless you set a fixed location",
+        "required": false
+      }
     ],
     "messageKeys": [
       "WEATHER_REQUEST",
@@ -61,7 +87,8 @@
       "SETTING_USE_STATIC_LOCATION",
       "SETTING_STATIC_LAT",
       "SETTING_STATIC_LON",
-      "SETTING_CLEAR_CACHE"
+      "SETTING_CLEAR_CACHE",
+      "WEATHER_ERROR"
     ],
     "resources": {
       "media": [
@@ -94,7 +121,7 @@
   },
   "scripts": {
     "gen-icons": "node scripts/gen-icons.js",
-    "test": "node scripts/test-dwd-clouds.js"
+    "test": "node scripts/test-dwd-clouds.js && node scripts/test-weather-errors.js && cc -Wall -Werror -o /tmp/test-round-geometry scripts/test-round-geometry.c && /tmp/test-round-geometry"
   },
   "dependencies": {
     "@rebble/clay": "^1.0.10"

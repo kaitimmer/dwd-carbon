@@ -36,6 +36,8 @@ var buildInfo = require('../../.buildinfo.json');
 var eventLog = require('./eventlog');
 var dwdWeather = require('./dwd-weather');
 var openMeteoWeather = require('./openmeteo-weather');
+var weatherErrors = require('./weather-errors');
+var WEATHER_ERROR = weatherErrors.WEATHER_ERROR;
 
 var Clay = require('@rebble/clay');
 var clayConfig = require('./config');
@@ -46,6 +48,10 @@ var s_fetchStartedAt = 0;
 var s_lastHandledAt = 0;
 var s_lastSentAt = 0;
 var s_lastSentSignature = '';
+// Bumped when a new fetch starts or fetch-affecting settings change, so late
+// callbacks and send retries from the superseded fetch are ignored.
+var s_fetchGeneration = 0;
+var s_sendToken = 0;
 
 /**
  * Make a GET request.
@@ -158,16 +164,26 @@ function retryXhr(url, maxAttempts, baseDelayMs, label, callback, events, valida
  * @param {Object} dict
  */
 function sendToWatchWithRetry(dict) {
+	var token = ++s_sendToken;
+	var generation = s_fetchGeneration;
 	var retriesLeft = SEND_RETRY_ATTEMPTS;
 	var retryIndex = 0;
 
 	function send() {
+		if (token !== s_sendToken || generation !== s_fetchGeneration) {
+			eventLog.log('send_stale', 'a=' + (retryIndex + 1));
+			return;
+		}
 		Pebble.sendAppMessage(dict,
 			function () {
 				eventLog.log('send_ok', 'a=' + (retryIndex + 1));
 				console.log('Carbon: weather sent to watch');
 			},
 			function (e) {
+				if (token !== s_sendToken || generation !== s_fetchGeneration) {
+					eventLog.log('send_stale', 'a=' + (retryIndex + 1));
+					return;
+				}
 				if (retriesLeft <= 0) {
 					eventLog.log('send_fail', 'a=' + (retryIndex + 1) +
 						' err=' + JSON.stringify(e));
@@ -586,8 +602,9 @@ function writeCache(payload) {
  * @param {number}  [payload.sunrise_hour]         Sunrise hour 0–23 (omitted when null).
  * @param {number}  [payload.sunset_hour]          Sunset hour 0–23 (omitted when null).
  * @param {number}  [payload.fetch_time]           Unix fetch timestamp (omitted when null).
+ * @param {number}  [errorCode]  WEATHER_ERROR code sent with the data; 0/absent clears any error.
  */
-function sendToWatch(payload) {
+function sendToWatch(payload, errorCode) {
 	var hourlyCount = FORECAST_HOURS;
 
 	var precipProb = (payload.precip_prob || []).slice(0, hourlyCount);
@@ -626,6 +643,7 @@ function sendToWatch(payload) {
 		'WEATHER_HOURLY_CODE': packUint8Array(hourlyCode, hourlyCount),
 		'CITY_NAME': cityName.substring(0, 23),
 		'SETTING_TEMP_UNIT': tempUnitFlag,
+		'WEATHER_ERROR': errorCode || WEATHER_ERROR.NONE,
 	};
 
 	// Scalar weather fields are only included when the value is actually present;
@@ -639,7 +657,7 @@ function sendToWatch(payload) {
 	if (payload.fetch_time != null) dict['WEATHER_FETCH_TIME'] = Math.floor(payload.fetch_time);
 
 	var nowMs = Date.now();
-	var signature = JSON.stringify(dict);
+	var signature = s_fetchGeneration + ':' + JSON.stringify(dict);
 	if (s_lastSentAt > 0 && nowMs - s_lastSentAt < SEND_DEDUPE_WINDOW_MS &&
 		signature === s_lastSentSignature) {
 		eventLog.aggregate('dedupe_send', 'ms=' + (nowMs - s_lastSentAt));
@@ -652,15 +670,31 @@ function sendToWatch(payload) {
 }
 
 /**
+ * Report a failure: send cached forecast with the error code, or the error
+ * alone when nothing is cached.
+ *
+ * @param {number}  errorCode
+ * @param {?Object} cache
+ */
+function sendFailure(errorCode, cache) {
+	if (cache && cache.payload) {
+		sendToWatch(cache.payload, errorCode);
+	} else {
+		sendToWatchWithRetry({ 'WEATHER_ERROR': errorCode });
+	}
+}
+
+/**
  * Fetch fresh weather and city name in parallel, then send to watch.
  *
  * @param {number} lat  Device latitude in decimal degrees.
  * @param {number} lon  Device longitude in decimal degrees.
  */
-function fetchAndSend(lat, lon, isStaticLocation) {
+function fetchAndSend(lat, lon, isStaticLocation, generation) {
 	var weatherDone = false;
 	var cityDone = false;
 	var weatherOk = false;
+	var weatherErrorCode = WEATHER_ERROR.NONE;
 	var payload = {};
 	var settings = readClaySettings();
 	var geocodeEnabled = getBoolSetting(settings, 'SETTING_GEOCODE_ENABLED', true);
@@ -673,21 +707,16 @@ function fetchAndSend(lat, lon, isStaticLocation) {
 	payload.lon = lon;
 
 	function tryFinish() {
+		if (generation !== s_fetchGeneration) return;
 		if (!weatherDone || !cityDone) return;
 
 		if (!weatherOk) {
 			// Weather fetch/parse failed; fall back to stale cache so the watch
 			// doesn't receive zeroed-out data.
 			var stale = readCache();
-			if (stale && stale.payload) {
-				console.log('Carbon: weather failed, using stale cache');
-				eventLog.log('stale_send', 'cache_fallback');
-				s_fetchStartedAt = 0;
-				sendToWatch(stale.payload);
-			} else {
-				console.log('Carbon: weather failed, no cache — not sending');
-				s_fetchStartedAt = 0;
-			}
+			s_fetchStartedAt = 0;
+			eventLog.log('stale_send', stale ? 'cache_fallback' : 'no_cache');
+			sendFailure(weatherErrorCode, stale);
 			return;
 		}
 
@@ -705,9 +734,14 @@ function fetchAndSend(lat, lon, isStaticLocation) {
 	 * @param {Object=} fields  Parsed weather fields (see openmeteo-weather.js / dwd-weather.js).
 	 */
 	function handleWeatherResult(err, fields) {
+		if (!err && (!weatherErrors.hasUsableForecast(fields && fields.current_temp,
+			fields && fields.temp_hourly) || !weatherErrors.hasValidOptionalSeries(fields))) {
+			err = 'invalid weather payload';
+		}
 		if (err) {
 			eventLog.log('wx_fail', 'xhr err=' + err);
 			console.log('Carbon: weather fetch error: ' + err);
+			weatherErrorCode = weatherErrors.classifyWeatherError(err);
 			weatherDone = true;
 			tryFinish();
 			return;
@@ -824,32 +858,32 @@ function getWeather() {
 		return;
 	}
 	s_fetchStartedAt = nowMs;
+	var generation = ++s_fetchGeneration;
 
 	var staticLocation = getStaticLocation(settings);
 	if (staticLocation) {
 		eventLog.log('geo_static',
 			'lat=' + staticLocation.lat.toFixed(4) +
 			' lon=' + staticLocation.lon.toFixed(4));
-		fetchAndSend(staticLocation.lat, staticLocation.lon, true);
+		fetchAndSend(staticLocation.lat, staticLocation.lon, true, generation);
 		return;
 	}
 
 	navigator.geolocation.getCurrentPosition(
 		function (pos) {
+			if (generation !== s_fetchGeneration) return;
 			eventLog.log('geo_ok',
 				'lat=' + pos.coords.latitude.toFixed(4) +
 				' lon=' + pos.coords.longitude.toFixed(4));
-			fetchAndSend(pos.coords.latitude, pos.coords.longitude, false);
+			fetchAndSend(pos.coords.latitude, pos.coords.longitude, false, generation);
 		},
 		function (err) {
+			if (generation !== s_fetchGeneration) return;
 			s_fetchStartedAt = 0;
 			eventLog.log('geo_fail', (err && err.message) ? err.message : 'unknown');
 			console.log('Carbon: geolocation error: ' + err.message);
 			// Fall back to stale cache if available
-			if (cache) {
-				console.log('Carbon: using stale cache');
-				sendToWatch(cache.payload);
-			}
+			sendFailure(weatherErrors.classifyGeolocationError(err), cache);
 		},
 		{ timeout: 15000, maximumAge: 300000 }
 	);
@@ -1069,6 +1103,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
 		// Fetch-affecting change: bypass dedupe so the refresh below really refetches.
 		s_lastHandledAt = 0;
 		s_fetchStartedAt = 0;
+		s_fetchGeneration++;
 	}
 	if (staticLatChanged || staticLonChanged) {
 		localStorage.removeItem(GEONAME_CACHE_KEY);
@@ -1078,6 +1113,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
 		// Clear-cache should force a refresh even in dedupe windows.
 		s_lastHandledAt = 0;
 		s_fetchStartedAt = 0;
+		s_fetchGeneration++;
 	}
 
 	// Refresh weather in case settings changed.

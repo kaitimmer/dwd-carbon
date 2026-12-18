@@ -30,6 +30,8 @@
 // used for the icon bar overlay and the temp layer so all three match. Must be
 // tall enough to fit the icon slots: >= 228 uses 22px icons (need 66px+),
 // middle tier uses 18px icons (56px gives zone_h=18), small uses 14px icons.
+// Pebble Round 2 (gabbro) has its own layout from ui/round_geometry.h instead.
+#if !GRAPH_ROUND
 #if PBL_DISPLAY_HEIGHT >= 228
 #define DAYLIGHT_H 11
 #define CLOUD_H 17
@@ -50,6 +52,7 @@
 // Sums to 56
 #endif
 #define GRAPH_LAYERS_H (DAYLIGHT_H + CLOUD_H + PRECIP_H + EVENT_H)
+#endif
 
 static Window *s_main_window;
 static DaylightLayer *s_daylight_layer;
@@ -66,11 +69,18 @@ static uint32_t s_request_seq;
 static uint32_t s_last_sent_request_seq;
 static uint32_t s_last_answered_seq;
 static uint32_t s_minutes_since_launch;
+// Latest phone-side failure (WeatherError); not persisted, cleared by any
+// successful weather message.
+static uint8_t s_weather_error;
 
 // Forward declarations
 static void prv_request_weather(void);
 static void prv_push_weather_to_layers(struct tm *now);
 static void prv_update_pending_state(void);
+static void prv_update_status_text(void);
+#if GRAPH_ROUND
+static void prv_apply_round_layout(void);
+#endif
 
 /**
  * Ticks every minute; advances graph layers and requests fresh weather each
@@ -111,7 +121,14 @@ static void prv_tick_handler(struct tm *tick_time, TimeUnits units_changed) {
  * @param now  Current local time; may be NULL on cold start before the first
  * tick.
  */
+static void prv_push_weather_to_layers_inner(struct tm *now);
+
 static void prv_push_weather_to_layers(struct tm *now) {
+	prv_push_weather_to_layers_inner(now);
+	prv_update_status_text();
+}
+
+static void prv_push_weather_to_layers_inner(struct tm *now) {
 	uint8_t current_hour = now ? (uint8_t)now->tm_hour : 0;
 
 	if (!s_weather.is_valid) {
@@ -259,9 +276,24 @@ static void prv_push_weather_to_layers(struct tm *now) {
  * @param iter     Incoming message dictionary iterator.
  * @param context  Unused callback context.
  */
+/**
+ * Show an actionable error (or disconnect notice) on the city line instead of
+ * the city name; cached forecast stays visible underneath.
+ */
+static void prv_update_status_text(void) {
+	if (!s_time_layer)
+		return;
+	const char *status = weather_status_text(
+	    connection_service_peek_pebble_app_connection(), s_weather_error);
+	time_layer_set_city(s_time_layer, status ? status : s_weather.city_name);
+}
+
 static void prv_inbox_received(DictionaryIterator *iter, void *context) {
 	// Check for settings changes first
 	settings_apply_from_message(iter);
+#if GRAPH_ROUND
+	prv_apply_round_layout();
+#endif
 	temp_layer_set_unit(s_temp_layer, settings_get()->temp_unit_celsius);
 	icon_bar_layer_set_battery_display(s_icon_bar_layer,
 	                                   settings_get()->battery_display);
@@ -270,6 +302,10 @@ static void prv_inbox_received(DictionaryIterator *iter, void *context) {
 	struct tm *now_stm = localtime(&now_s);
 	if (now_stm)
 		time_layer_update(s_time_layer, now_stm, settings_get());
+
+	Tuple *err_tuple = dict_find(iter, MESSAGE_KEY_WEATHER_ERROR);
+	if (err_tuple)
+		s_weather_error = (uint8_t)err_tuple->value->int32;
 
 	// Parse scalar weather fields — track whether any weather key was present
 	// so a settings-only message can't corrupt the weather state.
@@ -361,6 +397,10 @@ static void prv_inbox_received(DictionaryIterator *iter, void *context) {
 	// data. A settings-only message must not mark the weather as valid with
 	// zeroed arrays, which would render a false "clear sky" state.
 	if (!got_weather) {
+		// Error-only reply: the phone answered the request, so clear the
+		// pending indicator without touching saved weather.
+		if (err_tuple)
+			s_last_answered_seq = s_last_sent_request_seq;
 		// Settings-only message: redraw so e.g. layered clouds apply now.
 		prv_push_weather_to_layers(now_stm);
 		goto done;
@@ -435,8 +475,79 @@ static void prv_update_pending_state(void) {
 static void prv_bt_handler(bool connected) {
 	icon_bar_layer_notify_bt(s_icon_bar_layer, connected);
 	prv_update_pending_state();
+	prv_update_status_text();
 }
 
+#if GRAPH_ROUND
+// With both the timezone and AM/PM labels hidden the sides of the clock are
+// free: use the expanded round layout (wider columns, arc bent down the
+// circle). Called on load and whenever settings change.
+static void prv_apply_round_layout(void) {
+	const Settings *settings = settings_get();
+	if (!round_layout_set_expanded(!settings->show_timezone &&
+	                               !settings->show_ampm))
+		return;
+	if (!s_icon_bar_layer)
+		return;
+	const RoundLayout *layout = round_layout_get();
+	Layer *icons = icon_bar_layer_get_layer(s_icon_bar_layer);
+	GRect frame = layer_get_frame(icons);
+	frame.origin.y = layout->icon_row_y;
+	frame.size.h = layout->icon_row_h;
+	layer_set_frame(icons, frame);
+	layer_mark_dirty(icons);
+	if (s_time_layer) {
+		Layer *time = time_layer_get_layer(s_time_layer);
+		GRect time_frame = layer_get_frame(time);
+		time_frame.origin.y =
+		    (ROUND_SIZE - TL_TIME_BLOCK_H) / 2 + layout->time_dy;
+		layer_set_frame(time, time_frame);
+	}
+	layer_mark_dirty(daylight_layer_get_layer(s_daylight_layer));
+	layer_mark_dirty(cloud_layer_get_layer(s_cloud_layer));
+	layer_mark_dirty(precip_layer_get_layer(s_precip_layer));
+	layer_mark_dirty(event_layer_get_layer(s_event_layer));
+	layer_mark_dirty(temp_layer_get_layer(s_temp_layer));
+}
+
+static void prv_window_load(Window *window) {
+	prv_apply_round_layout();
+	Layer *root = window_get_root_layer(window);
+	GRect bounds = layer_get_bounds(root);
+	int w = bounds.size.w;
+
+	// The four forecast bands share one frame at the top and draw in screen
+	// coordinates so each hour column can follow the arc of the circle. Each
+	// band reaches at most ROUND_BAND_AREA_H pixels down at the outer columns.
+	GRect band_area = GRect(0, 0, w, ROUND_BAND_AREA_H);
+	s_daylight_layer = daylight_layer_create(band_area);
+	layer_add_child(root, daylight_layer_get_layer(s_daylight_layer));
+	s_cloud_layer = cloud_layer_create(band_area);
+	layer_add_child(root, cloud_layer_get_layer(s_cloud_layer));
+	s_precip_layer = precip_layer_create(band_area);
+	layer_add_child(root, precip_layer_get_layer(s_precip_layer));
+	s_event_layer = event_layer_create(band_area);
+	layer_add_child(root, event_layer_get_layer(s_event_layer));
+
+	// Battery / connection / condition / temperature row
+	s_icon_bar_layer = icon_bar_layer_create(
+	    GRect(0, round_layout_get()->icon_row_y, w,
+	          round_layout_get()->icon_row_h));
+	layer_add_child(root, icon_bar_layer_get_layer(s_icon_bar_layer));
+	icon_bar_layer_set_battery_display(s_icon_bar_layer,
+	                                   settings_get()->battery_display);
+
+	// Time digits are vertically centered on the screen
+	int time_y = (bounds.size.h - TL_TIME_BLOCK_H) / 2 + round_layout_get()->time_dy;
+	s_time_layer = time_layer_create(GRect(0, time_y, w, TL_TIME_BLOCK_H));
+	layer_add_child(root, time_layer_get_layer(s_time_layer));
+
+	// Temperature graph fitted to the lower circle
+	s_temp_layer = temp_layer_create(GRect(
+	    0, ROUND_TEMP_FRAME_Y, w, bounds.size.h - ROUND_TEMP_FRAME_Y));
+	layer_add_child(root, temp_layer_get_layer(s_temp_layer));
+
+#else
 static void prv_window_load(Window *window) {
 	Layer *root = window_get_root_layer(window);
 	GRect bounds = layer_get_bounds(root);
@@ -482,6 +593,7 @@ static void prv_window_load(Window *window) {
 	s_temp_layer = temp_layer_create(GRect(0, temp_y, w, GRAPH_LAYERS_H));
 	layer_add_child(root, temp_layer_get_layer(s_temp_layer));
 
+#endif
 	// Seed time display immediately
 #if defined(DEMO_SCENARIO)
 	struct tm demo_now;

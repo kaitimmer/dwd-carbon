@@ -31,7 +31,7 @@ src/
   c/
     generated/    # Generated C (e.g. icons.h from the icon font)
     modules/      # C modules: settings, weather, demo, etc.
-    ui/           # Custom UI widgets (graph, time_layer, event layer)
+    ui/           # Custom UI widgets (graph, time_layer, event layer); round_geometry.h = Pebble Round 2 (gabbro) layout
     main.c        # C entrypoint
   pkjs/
     index.js              # Phone-side weather/location fetch + AppMessage forwarding

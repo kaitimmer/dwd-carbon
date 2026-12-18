@@ -109,15 +109,32 @@ static int prv_find_spans(const uint8_t hourly_code[24],
 	return span_count;
 }
 
+// Extent line of a span.
+static void prv_extent_line(GContext *ctx, int x0, int x1, int y) {
+	graphics_draw_line(ctx, GPoint(x0, y), GPoint(x1, y));
+}
+
+// End cap of a span's extent line.
+static void prv_extent_end(GContext *ctx, int x, int y) {
+	graphics_draw_line(ctx, GPoint(x, y - 2), GPoint(x, y + 2));
+}
+
 static void prv_update_proc(Layer *layer, GContext *ctx) {
 	EventLayer *el = *(EventLayer **)layer_get_data(layer);
 	if (!el->icon_font)
 		return;
 
 	GRect bounds = layer_get_bounds(layer);
+#if GRAPH_ROUND
+	int graph_x = round_graph_x(round_layout_get());
+	int graph_w = round_graph_w(round_layout_get());
+	int layer_h = round_layout_get()->event_h;
+	(void)bounds;
+#else
 	int graph_x = GRAPH_OFFSET_X;
 	int graph_w = bounds.size.w - graph_x;
 	int layer_h = bounds.size.h;
+#endif
 
 	// Find all event spans in the hourly data
 	EventSpan spans[GRAPH_HOURS];
@@ -139,6 +156,9 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 		// Center vertically in the layer
 		int center_y = layer_h / 2;
 		int icon_x = (x_start + x_end) / 2;
+#if GRAPH_ROUND
+		center_y += round_layout_get()->event_y;
+#endif
 		int icon_size = 12;
 		int icon_gap =
 		    icon_size / 2 + 1; // Add gap between icon and extent lines.
@@ -155,16 +175,12 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 		graphics_context_set_stroke_color(ctx, icon_color);
 
 		if (x_start < icon_x - icon_gap) {
-			graphics_draw_line(ctx, GPoint(x_start, center_y),
-			                   GPoint(icon_x - icon_gap, center_y));
-			graphics_draw_line(ctx, GPoint(x_start, center_y - 2),
-			                   GPoint(x_start, center_y + 2));
+			prv_extent_line(ctx, x_start, icon_x - icon_gap, center_y);
+			prv_extent_end(ctx, x_start, center_y);
 		}
 		if (x_end > icon_x + icon_gap) {
-			graphics_draw_line(ctx, GPoint(icon_x + icon_gap, center_y),
-			                   GPoint(x_end, center_y));
-			graphics_draw_line(ctx, GPoint(x_end, center_y - 2),
-			                   GPoint(x_end, center_y + 2));
+			prv_extent_line(ctx, icon_x + icon_gap, x_end, center_y);
+			prv_extent_end(ctx, x_end, center_y);
 		}
 
 		// Draw the icon centered in the span.
